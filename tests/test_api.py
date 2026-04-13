@@ -69,3 +69,27 @@ def test_price_unknown_location_returns_404(client):
         },
     )
     assert r.status_code == 404
+    # Error should enumerate known markets so the caller can self-correct.
+    detail = r.json()["detail"].lower()
+    assert "austin" in detail and "charleston" in detail
+
+
+def test_price_accepts_location_aliases(client):
+    """'Austin, TX' and 'ATX' resolve to the same market as 'austin'."""
+    payload = {
+        "property_id": "austin_p99",
+        "location": "Austin, TX",
+        "check_in": "2026-07-18",
+        "check_out": "2026-07-19",
+        "room_type": "standard",
+        "base_rate": 240.0,
+        "star_rating": 4.0,
+        "capacity": 2,
+    }
+    r1 = client.post("/price", json=payload)
+    r2 = client.post("/price", json={**payload, "location": "ATX"})
+    r3 = client.post("/price", json={**payload, "location": "austin"})
+    assert r1.status_code == r2.status_code == r3.status_code == 200
+    # Same market, same stay → same recommendation to within model determinism.
+    assert abs(r1.json()["recommended_rate"] - r2.json()["recommended_rate"]) < 0.01
+    assert abs(r1.json()["recommended_rate"] - r3.json()["recommended_rate"]) < 0.01

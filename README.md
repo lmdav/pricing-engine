@@ -110,6 +110,24 @@ Every response includes:
 - `reasoning.top_feature_contributions` — SHAP-style per-feature pull on *this* prediction
 - `agents_consulted[].ok / latency_ms / error` — full observability into the agent layer
 
+## Modeling the market
+
+Because this ships with a synthetic provider by default, the generator is the interface the model is trained against — which means its realism matters. The goal isn't "numbers that look like prices" but a faithful reduction of the mechanics a revenue manager actually tracks. Concretely:
+
+**Competitor tiers.** Each synthetic market is populated with a realistic mix of `budget` (~35%), `midscale` (~45%), and `luxury` (~20%) properties. Each tier has its own rate multiplier (0.62× / 1.00× / 1.85× of the market baseline), noise scale, event elasticity, promo frequency, and last-minute-booking sensitivity. A reviewer looking at a competitor snapshot sees a proper rate ladder — not 18 clones of the same hotel.
+
+**Market tightness.** A latent per-(city, night) variable in (0, 1) drives the whole system. It's a logistic of seasonality + day-of-week + holiday + named-event signal. Tightness pushes baseline rates up, and simultaneously pushes within-tier noise down, so that high-demand nights show up as *both* higher rates *and* compressed p25–p75 bands.
+
+**Rate-ladder compression.** On top of the tightness mechanism, tight markets pull the budget end of the ladder up disproportionately (`_TIER_COMPRESSION`): budget gets a +38% lift at tightness=1 while luxury is nearly unaffected. This is how real STAR-reported markets behave during compression — the $99 room disappears before the $500 suite does.
+
+**Lead-time curves.** Applied at provider *query* time, not baked into history. The curve is flat beyond 30 days, mild inside 14, steep inside 7, and aggressive inside 48 hours. In soft markets it inverts into a modest walk-in discount (hotels rarely fire-sale — they protect ADR). Per-tier `leadtime_sensitivity` scales the deviation: budget barely moves, luxury moves most, matching how automated revenue management behaves at the top of the ladder.
+
+**Convention-city DOW profile.** Austin and Charleston carry `is_convention=True` on top of `is_leisure=True`, giving them a bimodal weekly pattern — Fri–Sat leisure peaks *and* Tue–Wed business peaks. Pure leisure (Aspen) gets a single Fri–Sat bump. Pure business cities would get the inverse.
+
+**Occupancy proxy — the signal, not the spread.** The proxy is computed from the p25/median ratio, not the full p25–p75 band. Widening at the top of the ladder (luxury spiking during events) and widening at the bottom (a flash promo) look identical if you only look at dispersion — but they mean opposite things for supply. Compression is the canonical sold-out signature, so that's what we measure. Training and serving use the exact same formula (`occupancy_proxy_from_market`) so the feature distribution stays consistent.
+
+**Location resolution.** A single `data/locations.py` registry normalizes free-form inputs (`"Austin, TX"`, `"atx"`, `"austin texas"` → `"austin"`) and enumerates known markets in the error payload when a caller sends something unresolvable. Every provider uses it, so swapping in a real data source inherits this layer for free.
+
 ## Swapping in real data
 
 The entire data surface is a three-method abstract class: `data/providers/base.py`. Any real source — SerpAPI's `google_hotels` engine, a Booking.com affiliate feed, Google Hotels, or your own warehouse — is a drop-in replacement for `SyntheticProvider`. See `data/providers/serpapi.py` for a stub showing the contract.

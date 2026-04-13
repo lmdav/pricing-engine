@@ -14,6 +14,7 @@ from api.schemas import (
     PriceResponse,
     Reasoning,
 )
+from data.locations import UnknownLocationError, resolve
 from features.engineering import MarketContext, build_features
 from model import predict as predict_mod
 
@@ -39,8 +40,13 @@ async def model_info() -> dict:
 async def price(req: PriceRequest, request: Request) -> PriceResponse:
     coordinator: Coordinator = request.app.state.coordinator
 
+    try:
+        canonical_location = resolve(req.location)
+    except UnknownLocationError as e:
+        raise HTTPException(status_code=404, detail=str(e)) from e
+
     ctx = RequestContext(
-        location=req.location.lower(),
+        location=canonical_location,
         check_in=req.check_in,
         check_out=req.check_out,
         request_date=datetime.now(UTC).date(),

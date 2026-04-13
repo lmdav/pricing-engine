@@ -6,6 +6,7 @@ import numpy as np
 
 from agents.base import AgentResult, RequestContext
 from data.providers.base import DataProvider
+from data.synthetic_generator import occupancy_proxy_from_market
 
 
 class MarketRatesAgent:
@@ -18,13 +19,16 @@ class MarketRatesAgent:
         t0 = time.perf_counter()
         try:
             rates = await self.provider.competitor_rates(
-                ctx.location, ctx.check_in, ctx.check_out
+                ctx.location,
+                ctx.check_in,
+                ctx.check_out,
+                as_of=ctx.request_date,
             )
             if not rates:
                 return AgentResult(
                     agent=self.name,
                     ok=False,
-                    error=f"no competitor rates for {ctx.location}",
+                    error=f"no competitor rates for {ctx.location!r}",
                     latency_ms=(time.perf_counter() - t0) * 1000,
                 )
             values = np.array([r.rate for r in rates], dtype=float)
@@ -32,10 +36,7 @@ class MarketRatesAgent:
             comp_p25 = float(np.quantile(values, 0.25))
             comp_p75 = float(np.quantile(values, 0.75))
             comp_std = float(np.std(values))
-            dispersion = (comp_p75 - comp_p25) / comp_median if comp_median else 0.0
-            # Occupancy proxy: tight dispersion + high level → sold out.
-            level = min(comp_median / (ctx.base_rate * 2.0), 1.0)
-            occupancy_proxy = (1.0 - min(dispersion / 0.5, 1.0)) * 0.5 + level * 0.5
+            occupancy = occupancy_proxy_from_market(comp_p25, comp_p75, comp_median)
 
             return AgentResult(
                 agent=self.name,
@@ -46,7 +47,7 @@ class MarketRatesAgent:
                     "comp_p75": comp_p75,
                     "comp_std": comp_std,
                     "comp_count": int(len({r.property_id for r in rates})),
-                    "occupancy_proxy": float(occupancy_proxy),
+                    "occupancy_proxy": occupancy,
                 },
                 latency_ms=(time.perf_counter() - t0) * 1000,
             )

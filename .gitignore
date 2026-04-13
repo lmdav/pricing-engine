@@ -6,6 +6,7 @@ venv/
 .env
 .pytest_cache/
 .ruff_cache/
+*.DS_Store
 .mypy_cache/
 .DS_Store
 model/artifacts/*.pkl
