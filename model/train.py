@@ -17,7 +17,11 @@ from sklearn.metrics import mean_absolute_percentage_error, mean_squared_error
 from sklearn.model_selection import train_test_split
 from xgboost import XGBRegressor
 
-from data.synthetic_generator import generate_full_history
+from data.synthetic_generator import (
+    COMPETITOR_TIERS,
+    generate_full_history,
+    lead_time_factor,
+)
 from features.engineering import FEATURE_NAMES
 
 logger = logging.getLogger(__name__)
@@ -28,40 +32,83 @@ FEATURES_PATH = ARTIFACTS_DIR / "feature_names.json"
 METRICS_PATH = ARTIFACTS_DIR / "metrics.json"
 
 
+_LEAD_VARIANTS = (0, 7, 30)
+
+
 def _history_to_training_matrix(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     """Map the synthetic history DataFrame to (X, y) in FEATURE_NAMES order.
 
-    Historical rows supply temporal, market, event, seasonality, and property
-    columns directly. `days_until_checkin` defaults to 0 (the stay happens on
-    that date), `stay_length` to 1, `yoy_trend` to 1.0, `room_capacity` to 2.
+    **Label** is the property's **actual nightly rate** — which in the
+    generator already bakes in tier, event lift, compression, and noise.
+    Training against this per-property target (instead of a market-average
+    synthetic quantity) is what teaches the model property-level
+    differentiation: a luxury and a budget operator in the same market
+    should not receive identical recommendations.
+
+    **`base_rate`** at training time is the property's **long-run median rate**
+    (constant across all nights for a given property) — a stable reference
+    for "what this operator typically charges." At inference, callers pass
+    their own `base_rate`, which plays the same role.
+
+    **Lead-time augmentation.** The raw history is a snapshot of each night
+    "at stay time" (lead = 0). If we trained on that alone, `days_until_checkin`
+    would be a constant feature and the model could never learn a lead-time
+    response. Instead, we emit three variants per row (0 / 7 / 30 days out),
+    scaling the market aggregates *and* the label by the same per-property
+    `lead_time_factor` computed from that row's tightness and tier. The
+    model thus learns: when quoted market rises X% and my stay is N days
+    out in a tight market, my optimal rate should also move.
     """
-    n = len(df)
-    cols = {
-        "day_of_week": df["dow"].to_numpy(),
-        "month": df["month"].to_numpy(),
-        "is_weekend": df["is_weekend"].to_numpy(),
-        "days_until_checkin": np.zeros(n),
-        "stay_length": np.ones(n),
-        "comp_median": df["comp_median"].to_numpy(),
-        "comp_p25": df["comp_p25"].to_numpy(),
-        "comp_p75": df["comp_p75"].to_numpy(),
-        "comp_std": df["comp_std"].fillna(0.0).to_numpy(),
-        "comp_count": df["comp_count"].to_numpy(),
-        "occupancy_proxy": df["occupancy_proxy"].to_numpy(),
-        "rate_dispersion": df["rate_dispersion"].to_numpy(),
-        "has_event": df["has_event"].to_numpy(),
-        "event_magnitude": df["event_magnitude"].to_numpy(),
-        "month_seasonality_index": df["month_seasonality_index"].to_numpy(),
-        "yoy_trend": df["yoy_trend"].to_numpy(),
-        "star_rating": df["star_rating"].to_numpy(),
-        "room_capacity": np.full(n, 2.0),
-        # Operator's own historical rate for the night. The label is the market-driven
-        # realized_rate, so the model learns the *adjustment* from "what I would have
-        # charged" to "what I should have charged" given the full market signal.
-        "base_rate": df["rate"].to_numpy(),
-    }
-    X = np.column_stack([cols[name] for name in FEATURE_NAMES]).astype(np.float32)
-    y = df["realized_rate"].to_numpy().astype(np.float32)
+    operator_base_by_property = df.groupby("property_id")["rate"].median()
+    tier_sensitivity = df["tier"].map(
+        {name: COMPETITOR_TIERS[name].leadtime_sensitivity for name in COMPETITOR_TIERS}
+    )
+
+    variants: list[dict[str, np.ndarray]] = []
+    labels: list[np.ndarray] = []
+    for lead in _LEAD_VARIANTS:
+        factors = np.array(
+            [
+                lead_time_factor(lead, float(t), float(s))
+                for t, s in zip(df["tightness"], tier_sensitivity, strict=True)
+            ],
+            dtype=np.float32,
+        )
+        operator_base = df["property_id"].map(operator_base_by_property).to_numpy(
+            dtype=np.float32
+        )
+        n = len(df)
+        cols = {
+            "day_of_week": df["dow"].to_numpy(),
+            "month": df["month"].to_numpy(),
+            "is_weekend": df["is_weekend"].to_numpy(),
+            "days_until_checkin": np.full(n, lead, dtype=np.float32),
+            "stay_length": np.ones(n),
+            "comp_median": df["comp_median"].to_numpy() * factors,
+            "comp_p25": df["comp_p25"].to_numpy() * factors,
+            "comp_p75": df["comp_p75"].to_numpy() * factors,
+            "comp_std": df["comp_std"].fillna(0.0).to_numpy() * factors,
+            "comp_count": df["comp_count"].to_numpy(),
+            "occupancy_proxy": df["occupancy_proxy"].to_numpy(),
+            "rate_dispersion": df["rate_dispersion"].to_numpy(),
+            "has_event": df["has_event"].to_numpy(),
+            "event_magnitude": df["event_magnitude"].to_numpy(),
+            "month_seasonality_index": df["month_seasonality_index"].to_numpy(),
+            "yoy_trend": df["yoy_trend"].to_numpy(),
+            "star_rating": df["star_rating"].to_numpy(),
+            "room_capacity": np.full(n, 2.0),
+            "base_rate": operator_base,
+        }
+        variants.append(cols)
+        labels.append((df["rate"].to_numpy(dtype=np.float32)) * factors)
+
+    X = np.column_stack(
+        [
+            np.concatenate([v[name] for v in variants])
+            for name in FEATURE_NAMES
+        ]
+    ).astype(np.float32)
+    y = np.concatenate(labels).astype(np.float32)
     return X, y
 
 

@@ -89,7 +89,9 @@ Every feature in the 19-dimensional vector has a hospitality-pricing rationale:
 
 ### 3. Model
 
-**XGBoost regressor**, trained on two years of synthetic per-city history labelled with a demand-aware `realized_rate`. 600 trees max, depth 6, 5% learning rate, early stopping at 30 rounds on a 20% held-out set. On the synthetic holdout we target **RMSE < 15% of mean rate** and verify feature importance places `comp_median`, `is_weekend`, and `has_event` in the top 5 — if any of those fall off, the data generator is broken, not the model.
+**XGBoost regressor**, trained on three years of synthetic per-city history with per-property nightly rates as the label and lead-time data augmentation (each night emitted at 0, 7, and 30 days out). 600 trees max, depth 6, 5% learning rate, early stopping at 30 rounds on a 20% held-out set.
+
+**Full evaluation: [`docs/model_evaluation.md`](docs/model_evaluation.md)** — holdout RMSE/MAPE on unseen market instances, five scenario sanity checks, and five directional monotonicity checks (including the deliberately inverted "winter > summer" check for the ski market to confirm the model isn't memorizing "summer = high"). Regenerate with `python -m scripts.benchmark`.
 
 Confidence intervals are computed by evaluating the ensemble at 20 step points across its trees and taking the 15/85 quantile of the resulting predictions — a lightweight alternative to quantile regression that gives the client a plausible range to show the operator.
 

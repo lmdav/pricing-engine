@@ -50,6 +50,15 @@ def metrics() -> dict:
     return _metrics or {}
 
 
+def predict_batch(features: np.ndarray) -> np.ndarray:
+    """Vectorized prediction — used by offline evaluation / benchmarks."""
+    if _model is None:
+        raise ModelNotLoadedError("Model not loaded. Call load() at startup.")
+    if features.ndim == 1:
+        features = features.reshape(1, -1)
+    return _model.predict(features.astype(np.float32))
+
+
 def predict(features: np.ndarray) -> PriceRecommendation:
     if _model is None:
         raise ModelNotLoadedError("Model not loaded. Call load() at startup.")
