@@ -78,12 +78,13 @@ class SyntheticProvider(DataProvider):
         profile = DEFAULT_CITIES.get(canonical)
         if profile is None:
             return []
+        seen: set[str] = set()
         out: list[EventSignal] = []
         d = check_in
         while d < check_out:
-            hit = profile.events.get(d.isoformat())
-            if hit:
-                name, mag = hit
+            name, mag = profile.event_on(d)
+            if mag > 0 and name not in seen:
+                seen.add(name)
                 out.append(EventSignal(name=name, magnitude=float(mag)))
             d += timedelta(days=1)
         return out

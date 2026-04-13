@@ -1,14 +1,14 @@
 # Model Evaluation
 
-_Generated: `2026-04-13T22:48:29+00:00`_  
-_Model trained: `2026-04-13T22:47:16.240037+00:00`_
+_Generated: `2026-04-13T23:09:10+00:00`_  
+_Model trained: `2026-04-13T23:08:34.407692+00:00`_
 
 > Regenerate with `python -m scripts.benchmark`. This file is checked in so reviewers can see the numbers without running the code.
 
 ## Headline
 
-- **Holdout RMSE**: $42.88 (9.60% of mean rate)
-- **Holdout MAPE**: 5.15%
+- **Holdout RMSE**: $36.49 (7.97% of mean rate)
+- **Holdout MAPE**: 4.56%
 - **Scenario checks**: 5/5 passed
 - **Monotonicity checks**: 5/5 passed
 
@@ -21,15 +21,15 @@ Holdout data is a fresh synthetic history generated with seed `1337` — distinc
 | Metric | Training (val split) | Holdout |
 |---|---:|---:|
 | N samples | 35,511 | 177,552 |
-| RMSE | $15.98 | $42.88 |
-| RMSE % of mean | 3.56% | 9.60% |
-| MAPE | 3.16% | 5.15% |
+| RMSE | $16.54 | $36.49 |
+| RMSE % of mean | 3.59% | 7.97% |
+| MAPE | 3.15% | 4.56% |
 
 Error distribution on holdout:
 
-- Median absolute error: **$10.00**
-- p90 absolute error: **$48.72**
-- Max absolute error: **$1252.72**
+- Median absolute error: **$9.70**
+- p90 absolute error: **$39.53**
+- Max absolute error: **$1528.62**
 
 ## 2. Scenario sanity checks
 
@@ -37,19 +37,19 @@ Five hand-picked comparisons where the directionally-correct move is obvious to 
 
 | Scenario | A | B | A rate | B rate | Δ | Result |
 |---|---|---|---:|---:|---:|:---:|
-| Weekend vs weekday | Sat 2026-07-18 | Tue 2026-07-14 | $684.07 | $629.83 | $+54.24 (+8.6%) | **PASS** |
-| Event vs no event | SXSW 2026-03-07 | 2026-04-04 | $566.83 | $278.03 | $+288.80 (+103.9%) | **PASS** |
-| High season vs low season (ski market) | 2026-12-26 | 2026-05-09 | $1451.88 | $834.66 | $+617.22 (+73.9%) | **PASS** |
-| Luxury vs budget | Luxury ★4.8, base $650 | Budget ★2.9, base $140 | $772.37 | $343.73 | $+428.64 (+124.7%) | **PASS** |
-| Short lead time vs long | 1 day before | 30 days before | $580.55 | $566.83 | $+13.72 (+2.4%) | **PASS** |
+| Weekend vs weekday | Sat 2026-07-18 | Tue 2026-07-14 | $651.27 | $604.43 | $+46.84 (+7.7%) | **PASS** |
+| Event vs no event | SXSW 2027-03-13 | 2027-04-10 | $560.04 | $268.37 | $+291.67 (+108.7%) | **PASS** |
+| High season vs low season (ski market) | 2026-12-26 | 2026-05-09 | $2610.52 | $837.89 | $+1772.63 (+211.6%) | **PASS** |
+| Luxury vs budget | Luxury ★4.8, base $650 | Budget ★2.9, base $140 | $767.36 | $350.68 | $+416.68 (+118.8%) | **PASS** |
+| Short lead time vs long | 1 day before | 30 days before | $625.64 | $560.04 | $+65.60 (+11.7%) | **PASS** |
 
 ### Scenario context
 
 - **Weekend vs weekday** — Same luxury property in Charleston, same week; only day-of-week differs.
-- **Event vs no event** — Austin Saturday during SXSW vs a clean Saturday a month later.
+- **Event vs no event** — Austin Saturday during SXSW vs a clean Saturday a month later. The 2027 dates deliberately exercise the recurring-event resolver — no hardcoded ISO dates for SXSW exist in the repo.
 - **High season vs low season (ski market)** — Aspen Christmas week vs May shoulder.
 - **Luxury vs budget** — Same Charleston Saturday night, two different operators.
-- **Short lead time vs long** — Austin SXSW — 1 day before vs 30 days before. Tight-market last-minute markup.
+- **Short lead time vs long** — Austin SXSW 2027-03-13 — 1 day vs 30 days out. Tight-market last-minute markup.
 
 ## 3. Monotonicity checks
 
@@ -57,11 +57,11 @@ Directional relationships the model must have learned from the training data. Ea
 
 | Check | A rate | B rate | Result |
 |---|---:|---:|:---:|
-| Saturday > Tuesday | $500.51 | $457.90 | **PASS** |
-| Event > no event | $566.83 | $278.03 | **PASS** |
-| 3-day lead > 30-day lead | $589.80 | $566.83 | **PASS** |
-| Summer > winter (leisure market) | $500.51 | $246.83 | **PASS** |
-| Winter > summer (ski market) | $1451.88 | $834.66 | **PASS** |
+| Saturday > Tuesday | $505.36 | $460.68 | **PASS** |
+| Event > no event | $560.04 | $268.37 | **PASS** |
+| 3-day lead > 30-day lead | $598.15 | $560.04 | **PASS** |
+| Summer > winter (leisure market) | $505.36 | $246.70 | **PASS** |
+| Winter > summer (ski market) | $2610.52 | $837.89 | **PASS** |
 
 ### Check context
 

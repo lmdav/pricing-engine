@@ -80,10 +80,33 @@ def test_events_lift_rates():
 
     df = generate_full_history()
     austin = df[df.city == "austin"]
-    sxsw = austin[austin.date == pd.Timestamp("2026-03-07")]
+    # SXSW 2026 starts on 2nd Friday of March = 2026-03-13; Saturday 03-14
+    # is a solid event day.
+    sxsw = austin[austin.date == pd.Timestamp("2026-03-14")]
     assert not sxsw.empty
+    assert (sxsw["has_event"] == 1).all()
     baseline = austin[(austin.dow == 5) & (austin.has_event == 0)]["rate"].mean()
     assert sxsw["rate"].mean() > baseline * 1.15
+
+
+def test_recurring_events_resolve_for_any_year():
+    """SXSW must fire for every March, past or future — the whole point of
+    rule-based events rather than hardcoded ISO dates."""
+    from data.synthetic_generator import DEFAULT_CITIES
+
+    austin = DEFAULT_CITIES["austin"]
+    from datetime import date as _date
+    for year in (2024, 2025, 2026, 2027, 2028, 2030):
+        # 2nd Friday + 3 days → always a Monday inside the 9-day window.
+        first = _date(year, 3, 1)
+        offset = (4 - first.weekday()) % 7
+        sxsw_fri = _date(year, 3, 1 + offset + 7)
+        name, mag = austin.event_on(sxsw_fri)
+        assert name == "SXSW" and mag > 0, f"no SXSW on {sxsw_fri}"
+
+    # Non-event day in November should be silent.
+    name, mag = austin.event_on(_date(2027, 11, 15))
+    assert mag == 0.0
 
 
 def test_lead_time_factor_tight_market_escalates_last_minute():

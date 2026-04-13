@@ -162,12 +162,13 @@ def _kwargs(location: str, d: date, base: float, star: float, *, as_of_days: int
     )
 
 
-# Fixed stay dates used across the suite.
-CH_SAT = date(2026, 7, 18)    # Saturday, mid-summer Charleston (leisure peak)
-CH_TUE = date(2026, 7, 14)    # Tuesday, same week, no event
-CH_WINTER = date(2026, 1, 17)  # Saturday, deep winter Charleston
-AUS_SXSW = date(2026, 3, 7)   # Saturday, SXSW opening weekend
-AUS_CLEAN = date(2026, 4, 4)  # Saturday, no event
+# Fixed stay dates used across the suite. Using 2027 for the event pairs
+# exercises the recurring-event resolver on dates nobody hardcoded.
+CH_SAT = date(2026, 7, 18)       # Saturday, mid-summer Charleston (leisure peak)
+CH_TUE = date(2026, 7, 14)       # Tuesday, same week, no event
+CH_WINTER = date(2026, 1, 17)    # Saturday, deep winter Charleston
+AUS_SXSW = date(2027, 3, 13)     # Saturday during SXSW 2027 (opens Fri Mar 12)
+AUS_CLEAN = date(2027, 4, 10)    # Saturday in April 2027 — no event
 ASPEN_XMAS = date(2026, 12, 26)  # Saturday, Christmas week ski peak
 ASPEN_SHOULDER = date(2026, 5, 9)  # Saturday, May shoulder season
 
@@ -184,9 +185,11 @@ def scenario_suite() -> list[Pair]:
         ),
         Pair(
             label="Event vs no event",
-            description="Austin Saturday during SXSW vs a clean Saturday a month later.",
-            a_label="SXSW 2026-03-07",
-            b_label="2026-04-04",
+            description="Austin Saturday during SXSW vs a clean Saturday a month later. "
+            "The 2027 dates deliberately exercise the recurring-event resolver — "
+            "no hardcoded ISO dates for SXSW exist in the repo.",
+            a_label=f"SXSW {AUS_SXSW.isoformat()}",
+            b_label=AUS_CLEAN.isoformat(),
             a=_kwargs("austin", AUS_SXSW, base=260, star=4.1),
             b=_kwargs("austin", AUS_CLEAN, base=260, star=4.1),
         ),
@@ -208,7 +211,8 @@ def scenario_suite() -> list[Pair]:
         ),
         Pair(
             label="Short lead time vs long",
-            description="Austin SXSW — 1 day before vs 30 days before. Tight-market last-minute markup.",
+            description=f"Austin SXSW {AUS_SXSW.isoformat()} — 1 day vs 30 days out. "
+            "Tight-market last-minute markup.",
             a_label="1 day before",
             b_label="30 days before",
             a={**_kwargs("austin", AUS_SXSW, base=260, star=4.1), "as_of": AUS_SXSW - timedelta(days=1)},

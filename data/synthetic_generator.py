@@ -53,7 +53,6 @@ class CompetitorTier:
     name: str
     rate_multiplier: float       # applied to city baseline
     noise_scale: float           # per-property Gaussian σ on rate
-    event_elasticity: float      # 0.4 (budget) ↔ 1.4 (luxury)
     leadtime_sensitivity: float  # 0.4 (budget) ↔ 1.3 (luxury)
     promo_probability: float     # chance of a deep outlier discount on any given night
     weight: float                # share of the market in this tier
@@ -65,7 +64,6 @@ COMPETITOR_TIERS: dict[str, CompetitorTier] = {
         name="budget",
         rate_multiplier=0.62,
         noise_scale=0.095,
-        event_elasticity=0.45,
         leadtime_sensitivity=0.35,
         promo_probability=0.030,
         weight=0.35,
@@ -75,7 +73,6 @@ COMPETITOR_TIERS: dict[str, CompetitorTier] = {
         name="midscale",
         rate_multiplier=1.00,
         noise_scale=0.055,
-        event_elasticity=1.00,
         leadtime_sensitivity=1.00,
         promo_probability=0.015,
         weight=0.45,
@@ -85,7 +82,6 @@ COMPETITOR_TIERS: dict[str, CompetitorTier] = {
         name="luxury",
         rate_multiplier=1.85,
         noise_scale=0.035,
-        event_elasticity=1.40,
         leadtime_sensitivity=1.30,
         promo_probability=0.005,
         weight=0.20,
@@ -102,6 +98,70 @@ _TIER_COMPRESSION = {"budget": 0.38, "midscale": 0.18, "luxury": 0.02}
 
 
 # ---------------------------------------------------------------------------
+# Recurring events.
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class RecurringEvent:
+    """Annual event placed by calendar rule, expanded to concrete dates per year.
+
+    Events recur forever — hardcoding per-year ISO dates was the original
+    design and it silently failed for any year that wasn't in the registry.
+    The rules below work for any past or future year.
+
+    Place the event with exactly one of:
+      - `day`: fixed day of month (e.g. Christmas week = Dec 22)
+      - `nth_weekday`: (nth, weekday) — e.g. (2, 4) = 2nd Friday of the month.
+        `weekday` follows Python's `date.weekday()` convention (Mon=0 ... Sun=6).
+
+    `duration_days` is the inclusive window starting from the computed date.
+    `magnitude` is the demand lift applied uniformly over the window —
+    keeping a single magnitude per rule is a deliberate simplification;
+    multi-phase events (e.g. SXSW opening weekend vs. conference week) are
+    expressed as two RecurringEvent entries with different magnitudes.
+    """
+
+    name: str
+    magnitude: float
+    month: int
+    day: int | None = None
+    nth_weekday: tuple[int, int] | None = None
+    duration_days: int = 1
+
+    def __post_init__(self) -> None:
+        if (self.day is None) == (self.nth_weekday is None):
+            raise ValueError(
+                f"{self.name!r}: specify exactly one of `day` or `nth_weekday`."
+            )
+        if not 1 <= self.month <= 12:
+            raise ValueError(f"{self.name!r}: month must be 1–12.")
+        if self.duration_days < 1:
+            raise ValueError(f"{self.name!r}: duration_days must be ≥ 1.")
+
+    def _start_for_year(self, year: int) -> date | None:
+        try:
+            if self.day is not None:
+                return date(year, self.month, self.day)
+            nth, weekday = self.nth_weekday  # type: ignore[misc]
+            first = date(year, self.month, 1)
+            offset = (weekday - first.weekday()) % 7
+            return first + timedelta(days=offset + 7 * (nth - 1))
+        except ValueError:
+            return None  # e.g. Feb 30, or 5th Friday that doesn't exist
+
+    def occurs_on(self, d: date) -> tuple[str, float] | None:
+        # A duration can straddle the year boundary (Christmas week runs
+        # Dec 22 → Jan ~1), so we check both the current and prior year's
+        # placements.
+        for year in (d.year, d.year - 1):
+            start = self._start_for_year(year)
+            if start is None:
+                continue
+            if start <= d < start + timedelta(days=self.duration_days):
+                return (self.name, self.magnitude)
+        return None
+
+
+# ---------------------------------------------------------------------------
 # City profiles.
 # ---------------------------------------------------------------------------
 @dataclass
@@ -112,7 +172,22 @@ class CityProfile:
     is_convention: bool = False
     seasonality_phase_days: int = 172  # summer peak for N-hemisphere leisure
     seasonality_amplitude: float = 0.25  # fraction of baseline
-    events: dict[str, tuple[str, float]] = field(default_factory=dict)
+    events: tuple[RecurringEvent, ...] = field(default_factory=tuple)
+
+    def event_on(self, d: date) -> tuple[str, float]:
+        """Return the highest-magnitude event occurring on `d`, or ("", 0.0).
+
+        When multiple events overlap on a single day (rare but possible,
+        e.g. SXSW opening weekend + a random city festival), the stronger
+        one wins — that's the signal a revenue manager would actually
+        price against.
+        """
+        best: tuple[str, float] = ("", 0.0)
+        for event in self.events:
+            hit = event.occurs_on(d)
+            if hit and hit[1] > best[1]:
+                best = hit
+        return best
 
 
 DEFAULT_CITIES: dict[str, CityProfile] = {
@@ -123,12 +198,34 @@ DEFAULT_CITIES: dict[str, CityProfile] = {
         is_convention=True,           # convention center + tech business travel
         seasonality_phase_days=80,    # SXSW spring, ACL fall — earlier peak
         seasonality_amplitude=0.18,
-        events={
-            "2025-03-08": ("SXSW opening weekend", 0.85),
-            "2025-10-04": ("ACL weekend 1", 0.70),
-            "2026-03-07": ("SXSW opening weekend", 0.85),
-            "2026-10-03": ("ACL weekend 1", 0.70),
-        },
+        events=(
+            # SXSW runs ~9 days starting the 2nd Friday of March. In some
+            # years the real festival starts the 1st Friday instead (when
+            # that Friday falls late enough in the month); this rule lands
+            # solidly in the right week regardless.
+            RecurringEvent(
+                name="SXSW",
+                magnitude=0.80,
+                month=3,
+                nth_weekday=(2, 4),
+                duration_days=9,
+            ),
+            # Austin City Limits — two consecutive Fri–Sun weekends in early October.
+            RecurringEvent(
+                name="ACL weekend 1",
+                magnitude=0.70,
+                month=10,
+                nth_weekday=(1, 4),
+                duration_days=3,
+            ),
+            RecurringEvent(
+                name="ACL weekend 2",
+                magnitude=0.65,
+                month=10,
+                nth_weekday=(2, 4),
+                duration_days=3,
+            ),
+        ),
     ),
     "charleston": CityProfile(
         name="charleston",
@@ -136,10 +233,15 @@ DEFAULT_CITIES: dict[str, CityProfile] = {
         is_leisure=True,
         is_convention=True,           # Charleston Area Convention Center
         seasonality_amplitude=0.35,
-        events={
-            "2025-05-24": ("Spoleto Festival", 0.40),
-            "2026-05-23": ("Spoleto Festival", 0.40),
-        },
+        events=(
+            RecurringEvent(
+                name="Spoleto Festival",
+                magnitude=0.40,
+                month=5,
+                day=24,
+                duration_days=10,
+            ),
+        ),
     ),
     "aspen": CityProfile(
         name="aspen",
@@ -148,10 +250,15 @@ DEFAULT_CITIES: dict[str, CityProfile] = {
         is_convention=False,
         seasonality_phase_days=355,   # winter peak
         seasonality_amplitude=0.45,
-        events={
-            "2025-12-27": ("Christmas week peak", 0.60),
-            "2026-12-27": ("Christmas week peak", 0.60),
-        },
+        events=(
+            RecurringEvent(
+                name="Christmas week peak",
+                magnitude=0.60,
+                month=12,
+                day=22,
+                duration_days=10,
+            ),
+        ),
     ),
 }
 
@@ -196,7 +303,7 @@ def _tightness(profile: CityProfile, d: date, us_holidays: holidays.HolidayBase)
     season_lift = _seasonality(doy, profile) - 1.0
     dow_lift = _dow_lift(dow, profile)
     holiday_lift = 0.20 if d in us_holidays else 0.0
-    _, event_lift = profile.events.get(d.isoformat(), ("", 0.0))
+    _, event_lift = profile.event_on(d)
 
     # Weighted sum → logistic to [0, 1]. Weights were tuned so that:
     #   • ordinary Tuesday in Aspen summer ≈ 0.25
@@ -318,7 +425,7 @@ def generate_city_history(
         season_mult = _seasonality(doy, profile)
         dow_lift = _dow_lift(dow, profile)
         holiday_lift = 0.20 if d in us_holidays else 0.0
-        event_name, event_mag = profile.events.get(d.isoformat(), ("", 0.0))
+        event_name, event_mag = profile.event_on(d)
 
         # Midscale baseline advertised rate for the night.
         baseline = (
@@ -331,11 +438,14 @@ def generate_city_history(
 
         for p_idx in range(n_competitors):
             tier = tiers[p_idx]
-            # Luxury amplifies event lift beyond the midscale baseline;
-            # budget dampens it (price-sensitive guests go elsewhere).
-            tier_event_lift = 1.0 + event_mag * (tier.event_elasticity - 1.0) * 0.55
             # Compression: tight markets pull budget rates up the ladder more
             # than luxury, collapsing the p25–p75 band toward the median.
+            # This single mechanism handles both "high-demand DOW" and
+            # "event night" compression — events push tightness up, and
+            # tightness drives compression. No separate event-elasticity
+            # knob; STAR data shows rate-ladder compression, not tier-level
+            # amplification, is the real signature of revenue-management
+            # response.
             compression_lift = 1.0 + tightness * _TIER_COMPRESSION[tier.name]
             # Tight markets also compress within-tier dispersion.
             noise_scale = (
@@ -350,7 +460,6 @@ def generate_city_history(
             rate = (
                 baseline
                 * tier.rate_multiplier
-                * tier_event_lift
                 * compression_lift
                 * (1.0 + eps)
             )

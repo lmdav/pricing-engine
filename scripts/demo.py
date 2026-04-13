@@ -48,12 +48,15 @@ SCENARIOS = [
         },
     },
     {
-        "label": "Event weekend — Austin during SXSW",
+        "label": "Event weekend — Austin during SXSW (2027)",
         "payload": {
+            # SXSW 2027 runs the 2nd Friday of March onward: Mar 12–20.
+            # This future-dated request demonstrates that recurring events
+            # resolve for any year, not just ones hardcoded in the registry.
             "property_id": "austin_p99",
             "location": "austin",
-            "check_in": _fmt_date(date(2026, 3, 7)),
-            "check_out": _fmt_date(date(2026, 3, 9)),
+            "check_in": _fmt_date(date(2027, 3, 13)),
+            "check_out": _fmt_date(date(2027, 3, 15)),
             "room_type": "deluxe",
             "base_rate": 260.0,
             "star_rating": 4.1,
