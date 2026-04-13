@@ -1,7 +1,7 @@
 # Model Evaluation
 
-_Generated: `2026-04-13T23:09:10+00:00`_  
-_Model trained: `2026-04-13T23:08:34.407692+00:00`_
+_Generated: `2026-04-13T23:17:38+00:00`_  
+_Model trained: `2026-04-13T23:17:09.880440+00:00`_
 
 > Regenerate with `python -m scripts.benchmark`. This file is checked in so reviewers can see the numbers without running the code.
 
