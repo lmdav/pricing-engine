@@ -56,6 +56,8 @@ curl -s http://127.0.0.1:8000/price \
 
 ## How it works
 
+For a full walkthrough — system diagram, request lifecycle, module tour, and a guide to swapping in a real data source — see [`docs/architecture.md`](docs/architecture.md). What follows is the short version.
+
 ### 1. Agents
 
 Three agents implement a common `PricingAgent` protocol (`agents/base.py`). Each is a self-contained async component with a single responsibility:
